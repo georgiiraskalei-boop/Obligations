@@ -49,8 +49,10 @@ class Total:
         self._init_db()
         self.load_from_db()
 
+    from datetime import datetime
+# ...
     def _init_db(self):
-        """Создает таблицу для облигаций, если она еще не существует"""
+        """Создает таблицу для облигаций и при необходимости добавляет added_at."""
         try:
             with sqlite3.connect(self.db_path) as conn:
                 cursor = conn.cursor()
@@ -66,9 +68,25 @@ class Total:
                         total_coupon_sum REAL,
                         annual_coupon_income REAL,
                         total_return_sum REAL,
-                        maturity_period TEXT
+                        maturity_period TEXT,
+                        added_at TEXT
                     )
                 """)
+
+                cursor.execute("PRAGMA table_info(bonds)")
+                columns = {row[1] for row in cursor.fetchall()}
+                if "added_at" not in columns:
+                    cursor.execute("ALTER TABLE bonds ADD COLUMN added_at TEXT")
+
+                today_iso = datetime.now().strftime("%Y-%m-%d")
+                cursor.execute(
+                    """
+                    UPDATE bonds
+                    SET added_at = ?
+                    WHERE added_at IS NULL OR TRIM(added_at) = '' OR TRIM(added_at) = '0'
+                    """,
+                    (today_iso,),
+                )
                 conn.commit()
         except sqlite3.Error as e:
             print(f"[Ошибка инициализации БД]: {e}")
@@ -98,7 +116,8 @@ class Total:
                         "TOTAL COPON SUM": row["total_coupon_sum"],
                         "ANNUAL COUPON INCOME": row["annual_coupon_income"],
                         "TOTAL RETURN SUM": row["total_return_sum"],
-                        "MATURITY PERIOD": row["maturity_period"]
+                        "MATURITY PERIOD": row["maturity_period"],
+                        "ADDED AT": row["added_at"],
                     }
                     self.t_list.append(bond_dict)
         except (sqlite3.Error, IndexError, KeyError) as e:
@@ -108,6 +127,7 @@ class Total:
         return self.t_list
 
     def add_bond(self, bond_data: dict):
+        added_at = (bond_data.get("ADDED AT") or datetime.now().strftime("%Y-%m-%d")).strip()
         """Добавляет новую облигацию в базу данных"""
         if bond_data:
             try:
@@ -115,10 +135,10 @@ class Total:
                     cursor = conn.cursor()
                     cursor.execute("""
                         INSERT INTO bonds (
-                            ovdp, procent, count, sum_of_buy, final_date, 
-                            coupon, total_coupon_sum, annual_coupon_income, 
-                            total_return_sum, maturity_period
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ovdp, procent, count, sum_of_buy, final_date,
+                            coupon, total_coupon_sum, annual_coupon_income,
+                            total_return_sum, maturity_period, added_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         bond_data.get('OVDP'),
                         bond_data.get('PROCENT'),
@@ -129,8 +149,10 @@ class Total:
                         bond_data.get('TOTAL COPON SUM', 0.0),
                         bond_data.get('ANNUAL COUPON INCOME', 0.0),
                         bond_data.get('TOTAL RETURN SUM', 0.0),
-                        bond_data.get('MATURITY PERIOD')
+                        bond_data.get('MATURITY PERIOD'),
+                        added_at,
                     ))
+
                     conn.commit()
                 self.load_from_db()
             except sqlite3.Error as e:

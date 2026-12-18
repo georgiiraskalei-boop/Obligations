@@ -13,6 +13,15 @@ try:
 except ImportError:
     pass
 
+# Импортируем фрейм графика
+try:
+    from Graphic import MonthlyPurchasesFrame
+except ImportError:
+    try:
+        from Graphics import MonthlyPurchasesFrame
+    except ImportError:
+        MonthlyPurchasesFrame = None
+
 
 def process_image_file(image_path: Path) -> dict:
     """Парсинг картинки по выбранному пути без консольного ввода"""
@@ -35,6 +44,8 @@ def process_image_file(image_path: Path) -> dict:
     analyzer.body_return()
     analyzer.calculate_time_to_maturity()
     analyzer.matuarity_per_year()
+    if hasattr(analyzer, "added_date"):
+        analyzer.added_date()
 
     return analyzer.data
 
@@ -114,12 +125,15 @@ class EditBondWindow(ctk.CTkToplevel):
         self.bond_data["FINAL DATE"] = self.entries["FINAL DATE"].get().strip()
         self.bond_data["COUPON"] = self.entries["COUPON"].get().strip()
 
+        saved_added_at = self.bond_data.get("ADDED AT")
         try:
             analyzer = Finance_Analyzer(self.bond_data)
             analyzer.all_cupons()
             analyzer.body_return()
             analyzer.calculate_time_to_maturity()
             analyzer.matuarity_per_year()
+            if saved_added_at and hasattr(analyzer, "added_date"):
+                analyzer.added_date(saved_added_at)
             self.bond_data = analyzer.data
         except Exception as e:
             print(f"[Ошибка перерасчета при изменении]: {e}")
@@ -138,6 +152,8 @@ class BondPortfolioApp(ctk.CTk):
 
         # Вся работа с данными и расчетами делегирована в Total
         self.portfolio = Total(use_cli_input=False)
+        self.charts_window = None
+        self.charts_frame = None
 
         # Построение интерфейса
         self._build_header()
@@ -201,6 +217,36 @@ class BondPortfolioApp(ctk.CTk):
         )
         self.btn_reload.pack(side="left")
 
+        self.btn_charts = ctk.CTkButton(
+            btn_box,
+            text="📈 Графики",
+            width=110,
+            fg_color="#8E44AD",
+            hover_color="#7D3C98",
+            command=self.open_charts_window
+        )
+        self.btn_charts.pack(side="left", padx=(10, 0))
+
+    def open_charts_window(self):
+        """Открывает отдельное окно с графиками по текущей БД"""
+        if MonthlyPurchasesFrame is None:
+            print("[Ошибка]: не найден модуль Graphic.py / Graphics.py с MonthlyPurchasesFrame")
+            return
+
+        if self.charts_window is not None and self.charts_window.winfo_exists():
+            self.charts_window.focus()
+            if self.charts_frame is not None and self.charts_frame.winfo_exists():
+                self.charts_frame.set_db_path(self.portfolio.db_path)
+            return
+
+        win = ctk.CTkToplevel(self)
+        win.title("Графики облигаций")
+        win.geometry("920x560")
+        self.charts_window = win
+
+        self.charts_frame = MonthlyPurchasesFrame(win, db_path=self.portfolio.db_path)
+        self.charts_frame.pack(fill="both", expand=True, padx=12, pady=12)
+
     def select_database_file(self):
         """Выбор существующего файла базы данных SQLite через проводник"""
         file_path = filedialog.askopenfilename(
@@ -212,6 +258,8 @@ class BondPortfolioApp(ctk.CTk):
 
         self.portfolio.set_database(Path(file_path))
         self.lbl_db_status.configure(text=f"БД: {self.portfolio.db_path}")
+        if self.charts_frame is not None and self.charts_frame.winfo_exists():
+            self.charts_frame.set_db_path(self.portfolio.db_path)
         self.refresh_ui()
 
     def _build_metrics_dashboard(self):
@@ -313,6 +361,8 @@ class BondPortfolioApp(ctk.CTk):
         self.portfolio.load_from_db()
         self._update_metrics()
         self._render_bond_cards()
+        if self.charts_frame is not None and self.charts_frame.winfo_exists():
+            self.charts_frame.refresh()
 
     def _update_metrics(self):
         """Получение готовых расчетов из Total и вывод в плашки"""
@@ -410,6 +460,8 @@ class BondPortfolioApp(ctk.CTk):
         except (ValueError, TypeError):
             sum_buy_val = f"{bond.get('SUM OF BUY', 0.0)} ₴"
 
+        added_at = bond.get('ADDED AT') or '-'
+
         fields = [
             ("Количество:", f"{bond.get('COUNT', 0)} шт"),
             ("Покупка:", sum_buy_val),
@@ -417,7 +469,8 @@ class BondPortfolioApp(ctk.CTk):
             ("Купон в год:", f"{float(bond.get('ANNUAL COUPON INCOME', 0.0)):,.2f} ₴"),
             ("Возврат:", f"{float(bond.get('TOTAL RETURN SUM', 0.0)):,.2f} ₴"),
             ("Погашение:", bond.get('FINAL DATE', '-')),
-            ("Остаток срока:", bond.get('MATURITY PERIOD', '-'))
+            ("Остаток срока:", bond.get('MATURITY PERIOD', '-')),
+            ("Дата добавления:", added_at),
         ]
 
         for idx, (label, val) in enumerate(fields):
