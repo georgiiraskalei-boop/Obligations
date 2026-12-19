@@ -152,19 +152,33 @@ class BondPortfolioApp(ctk.CTk):
 
         # Вся работа с данными и расчетами делегирована в Total
         self.portfolio = Total(use_cli_input=False)
-        self.charts_window = None
         self.charts_frame = None
 
-        # Построение интерфейса
+        # Верхняя шапка + переключатель OBL / GRAPH
         self._build_header()
+
+        # Единый контейнер для двух экранов
+        self.content_container = ctk.CTkFrame(self, fg_color="transparent")
+        self.content_container.pack(fill="both", expand=True)
+
+        self.page_obligations = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self.page_graphs = ctk.CTkFrame(self.content_container, fg_color="transparent")
+
+        # Сборка экрана OBL
         self._build_metrics_dashboard()
         self._build_cards_scroll_area()
+
+        # Сборка экрана GRAPH
+        self._build_graphs_page()
+
+        # По умолчанию показываем OBL
+        self._switch_view("OBL")
 
         # Отображение данных
         self.refresh_ui()
 
     def _build_header(self):
-        """Верхняя шапка приложения с кнопками действий"""
+        """Верхняя шапка приложения с переключателем OBL | GRAPH и кнопками действий"""
         self.header_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.header_frame.pack(fill="x", padx=20, pady=(20, 10))
 
@@ -185,6 +199,18 @@ class BondPortfolioApp(ctk.CTk):
             text_color="#A0A0AB"
         )
         self.lbl_db_status.pack(anchor="w")
+
+        # Переключатель экранов (OBL | GRAPH)
+        self.view_switch = ctk.CTkSegmentedButton(
+            self.header_frame,
+            values=["OBL", "GRAPH"],
+            command=self._switch_view,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            selected_color="#8E44AD",
+            selected_hover_color="#7D3C98",
+        )
+        self.view_switch.set("OBL")
+        self.view_switch.pack(side="left", padx=(24, 0))
 
         btn_box = ctk.CTkFrame(self.header_frame, fg_color="transparent")
         btn_box.pack(side="right")
@@ -217,35 +243,31 @@ class BondPortfolioApp(ctk.CTk):
         )
         self.btn_reload.pack(side="left")
 
-        self.btn_charts = ctk.CTkButton(
-            btn_box,
-            text="📈 Графики",
-            width=110,
-            fg_color="#8E44AD",
-            hover_color="#7D3C98",
-            command=self.open_charts_window
-        )
-        self.btn_charts.pack(side="left", padx=(10, 0))
-
-    def open_charts_window(self):
-        """Открывает отдельное окно с графиками по текущей БД"""
+    def _build_graphs_page(self):
+        """Встроенная страница с графиками внутри главного окна"""
         if MonthlyPurchasesFrame is None:
-            print("[Ошибка]: не найден модуль Graphic.py / Graphics.py с MonthlyPurchasesFrame")
+            ctk.CTkLabel(
+                self.page_graphs,
+                text="Модуль Graphic.py / Graphics.py с MonthlyPurchasesFrame не найден.",
+                font=ctk.CTkFont(size=14),
+                text_color="#E74C3C",
+            ).pack(pady=40)
             return
 
-        if self.charts_window is not None and self.charts_window.winfo_exists():
-            self.charts_window.focus()
+        self.charts_frame = MonthlyPurchasesFrame(self.page_graphs, db_path=self.portfolio.db_path)
+        self.charts_frame.pack(fill="both", expand=True, padx=20, pady=(10, 20))
+
+    def _switch_view(self, value: str):
+        """Переключение между OBL и GRAPH внутри одного окна"""
+        if value == "GRAPH":
+            self.page_obligations.pack_forget()
             if self.charts_frame is not None and self.charts_frame.winfo_exists():
                 self.charts_frame.set_db_path(self.portfolio.db_path)
-            return
-
-        win = ctk.CTkToplevel(self)
-        win.title("Графики облигаций")
-        win.geometry("920x560")
-        self.charts_window = win
-
-        self.charts_frame = MonthlyPurchasesFrame(win, db_path=self.portfolio.db_path)
-        self.charts_frame.pack(fill="both", expand=True, padx=12, pady=12)
+                self.charts_frame.refresh()
+            self.page_graphs.pack(fill="both", expand=True)
+        else:
+            self.page_graphs.pack_forget()
+            self.page_obligations.pack(fill="both", expand=True)
 
     def select_database_file(self):
         """Выбор существующего файла базы данных SQLite через проводник"""
@@ -264,7 +286,7 @@ class BondPortfolioApp(ctk.CTk):
 
     def _build_metrics_dashboard(self):
         """Панель итоговых показателей (7 метрик в 2 ряда)"""
-        self.metrics_frame = ctk.CTkFrame(self, fg_color="#1E1E2E", corner_radius=12)
+        self.metrics_frame = ctk.CTkFrame(self.page_obligations, fg_color="#1E1E2E", corner_radius=12)
         self.metrics_frame.pack(fill="x", padx=20, pady=10)
 
         for i in range(4):
@@ -316,7 +338,7 @@ class BondPortfolioApp(ctk.CTk):
     def _build_cards_scroll_area(self):
         """Прокручиваемая область для карточек"""
         self.scroll_frame = ctk.CTkScrollableFrame(
-            self,
+            self.page_obligations,
             label_text="Список облигаций (свежие сверху)",
             label_font=ctk.CTkFont(size=14, weight="bold"),
             fg_color="transparent"
