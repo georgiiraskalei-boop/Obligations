@@ -3,17 +3,14 @@ import customtkinter as ctk
 from customtkinter import filedialog
 from Total_list import Total
 
-# Настройка темы
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
-# Импортируем парсер одной бумаги
 try:
-    from Obligations import to_json, work_with_json, Finance_Analyzer
+    from Obligations import Finance_Analyzer, to_json, work_with_json
 except ImportError:
-    pass
+    Finance_Analyzer = to_json = work_with_json = None
 
-# Импортируем фрейм графика
 try:
     from Graphic import MonthlyPurchasesFrame
 except ImportError:
@@ -22,496 +19,276 @@ except ImportError:
     except ImportError:
         MonthlyPurchasesFrame = None
 
+EDIT_FIELDS = [
+    ("OVDP", "Код ОВДП (ISIN):"),
+    ("PROCENT", "Процентная ставка (%):"),
+    ("COUNT", "Количество (шт):"),
+    ("SUM OF BUY", "Сумма покупки (₴):"),
+    ("FINAL DATE", "Дата погашения (ДД.ММ.ГГГГ):"),
+    ("COUPON", "Размер 1 купона (₴):"),
+]
+
+METRICS = [
+    ("TOTAL PAPERS COUNT", "Всего бумаг", " шт", None),
+    ("TOTAL BUY SUM", "Инвестировано", " ₴", None),
+    ("TOTAL RETURN SUM", "Возврат номинала", " ₴", None),
+    ("TOTAL COUPON INCOME", "Купонный доход (всего)", " ₴", "#2ECC71"),
+    ("ANNUAL COUPON INCOME", "Купонный доход в год", " ₴", "#2ECC71"),
+    ("SAFE WITHDRAWAL YEAR", "Безопасное снятие в год (3%)", " ₴", "#3498DB"),
+    ("SAFE WITHDRAWAL MONTH", "Безопасное снятие в месяц", " ₴", "#3498DB"),
+]
+
+
+def _fmt_money(val) -> str:
+    try:
+        return f"{float(val):,.2f} ₴"
+    except (ValueError, TypeError):
+        return f"{val} ₴"
+
+
+def _recalc_bond(data: dict) -> dict:
+    if Finance_Analyzer is None:
+        return data
+    saved_added = data.get("ADDED AT")
+    try:
+        analyzer = Finance_Analyzer(data)
+        for method in ("all_cupons", "body_return", "calculate_time_to_maturity", "matuarity_per_year"):
+            getattr(analyzer, method)()
+        if saved_added and hasattr(analyzer, "added_date"):
+            analyzer.added_date(saved_added)
+        return analyzer.data
+    except Exception as e:
+        print(f"[Ошибка перерасчета]: {e}")
+        return data
+
 
 def process_image_file(image_path: Path) -> dict:
-    """Парсинг картинки по выбранному пути без консольного ввода"""
+    if not (to_json and work_with_json):
+        return {}
     results = to_json(image_path)
     if not results:
         return {}
-
-    processor = work_with_json(results)
-    processor.ovdp()
-    processor.procent()
-    processor.count()
-    processor.buy_sum()
-    processor.dates()
-    processor.final_dates()
-    processor.cupon_dates()
-    processor.cupon_body()
-
-    analyzer = Finance_Analyzer(processor.data)
-    analyzer.all_cupons()
-    analyzer.body_return()
-    analyzer.calculate_time_to_maturity()
-    analyzer.matuarity_per_year()
-    if hasattr(analyzer, "added_date"):
-        analyzer.added_date()
-
-    return analyzer.data
+    p = work_with_json(results)
+    for step in ("ovdp", "procent", "count", "buy_sum", "dates", "final_dates", "cupon_dates", "cupon_body"):
+        getattr(p, step)()
+    data = _recalc_bond(p.data)
+    if Finance_Analyzer and hasattr(Finance_Analyzer, "added_date"):
+        try:
+            Finance_Analyzer(data).added_date()
+        except Exception:
+            pass
+    return data
 
 
 class EditBondWindow(ctk.CTkToplevel):
-    """Модальное окно для ручного редактирования всех полей облигации"""
-    def __init__(self, parent, bond_data: dict, on_save_callback):
+    def __init__(self, parent, bond_data: dict, on_save):
         super().__init__(parent)
         self.title("Редактирование облигации")
-        self.geometry("500x650")
+        self.geometry("460x560")
         self.resizable(False, False)
-
-        self.bond_data = bond_data
-        self.on_save_callback = on_save_callback
-
+        self.bond_data, self.on_save = bond_data, on_save
         self.transient(parent)
         self.grab_set()
 
-        self._build_widgets()
-
-    def _build_widgets(self):
-        lbl = ctk.CTkLabel(
-            self, text="✏️ Редактирование параметров", font=ctk.CTkFont(size=18, weight="bold")
-        )
-        lbl.pack(pady=15)
-
-        self.scroll_frame = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        self.scroll_frame.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+        ctk.CTkLabel(self, text="✏️ Параметры облигации", font=ctk.CTkFont(size=17, weight="bold")).pack(pady=12)
+        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=16, pady=(0, 10))
 
         self.entries = {}
-
-        fields = [
-            ("OVDP", "Код ОВДП (ISIN):"),
-            ("PROCENT", "Процентная ставка (%):"),
-            ("COUNT", "Количество (шт):"),
-            ("SUM OF BUY", "Сумма покупки (₴):"),
-            ("FINAL DATE", "Дата погашения (ДД.ММ.ГГГГ):"),
-            ("COUPON", "Размер 1 купона (₴):"),
-        ]
-
-        for key, title in fields:
-            box = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-            box.pack(fill="x", pady=6)
-
-            ctk.CTkLabel(box, text=title, font=ctk.CTkFont(size=12)).pack(anchor="w")
-
-            val = str(self.bond_data.get(key, ""))
-            entry = ctk.CTkEntry(box, placeholder_text=title)
-            entry.insert(0, val)
+        for key, title in EDIT_FIELDS:
+            ctk.CTkLabel(scroll, text=title, font=ctk.CTkFont(size=12)).pack(anchor="w", pady=(6, 0))
+            entry = ctk.CTkEntry(scroll)
+            entry.insert(0, str(bond_data.get(key, "")))
             entry.pack(fill="x", pady=(2, 0))
-
             self.entries[key] = entry
 
-        btn_save = ctk.CTkButton(
-            self,
-            text="💾 Сохранить изменения",
-            fg_color="#27AE60",
-            hover_color="#219150",
-            command=self.save
-        )
-        btn_save.pack(pady=15)
+        ctk.CTkButton(
+            self, text="💾 Сохранить", fg_color="#27AE60", hover_color="#219150", command=self.save
+        ).pack(pady=12)
 
     def save(self):
-        self.bond_data["OVDP"] = self.entries["OVDP"].get().strip()
-        self.bond_data["PROCENT"] = self.entries["PROCENT"].get().strip()
-
-        raw_count = self.entries["COUNT"].get().strip()
-        if raw_count.lower() in ['l', 'i', 'I']:
-            raw_count = '1'
-        self.bond_data["COUNT"] = raw_count
-
+        d = self.bond_data
+        for key, _ in EDIT_FIELDS:
+            d[key] = self.entries[key].get().strip()
+        if d["COUNT"].lower() in ("l", "i"):
+            d["COUNT"] = "1"
         try:
-            self.bond_data["SUM OF BUY"] = float(self.entries["SUM OF BUY"].get().strip())
+            d["SUM OF BUY"] = float(d["SUM OF BUY"])
         except ValueError:
-            self.bond_data["SUM OF BUY"] = 0.0
-
-        self.bond_data["FINAL DATE"] = self.entries["FINAL DATE"].get().strip()
-        self.bond_data["COUPON"] = self.entries["COUPON"].get().strip()
-
-        saved_added_at = self.bond_data.get("ADDED AT")
-        try:
-            analyzer = Finance_Analyzer(self.bond_data)
-            analyzer.all_cupons()
-            analyzer.body_return()
-            analyzer.calculate_time_to_maturity()
-            analyzer.matuarity_per_year()
-            if saved_added_at and hasattr(analyzer, "added_date"):
-                analyzer.added_date(saved_added_at)
-            self.bond_data = analyzer.data
-        except Exception as e:
-            print(f"[Ошибка перерасчета при изменении]: {e}")
-
-        self.on_save_callback(self.bond_data)
+            d["SUM OF BUY"] = 0.0
+        self.on_save(_recalc_bond(d))
         self.destroy()
 
 
 class BondPortfolioApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-
         self.title("Obligations Portfolio Manager")
-        self.geometry("1050x820")
-        self.minsize(950, 700)
+        self.geometry("1020x780")
+        self.minsize(900, 650)
 
-        # Вся работа с данными и расчетами делегирована в Total
         self.portfolio = Total(use_cli_input=False)
         self.charts_frame = None
+        self.metric_labels = {}
 
-        # Верхняя шапка + переключатель OBL / GRAPH
         self._build_header()
 
-        # Единый контейнер для двух экранов
-        self.content_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.content_container.pack(fill="both", expand=True)
+        self.content = ctk.CTkFrame(self, fg_color="transparent")
+        self.content.pack(fill="both", expand=True)
+        self.page_obligations = ctk.CTkFrame(self.content, fg_color="transparent")
+        self.page_graphs = ctk.CTkFrame(self.content, fg_color="transparent")
 
-        self.page_obligations = ctk.CTkFrame(self.content_container, fg_color="transparent")
-        self.page_graphs = ctk.CTkFrame(self.content_container, fg_color="transparent")
+        self._build_metrics()
+        self.scroll_frame = ctk.CTkScrollableFrame(
+            self.page_obligations, label_text="Облигации (свежие сверху)", fg_color="transparent"
+        )
+        self.scroll_frame.pack(fill="both", expand=True, padx=16, pady=(6, 16))
 
-        # Сборка экрана OBL
-        self._build_metrics_dashboard()
-        self._build_cards_scroll_area()
-
-        # Сборка экрана GRAPH
         self._build_graphs_page()
-
-        # По умолчанию показываем OBL
         self._switch_view("OBL")
-
-        # Отображение данных
         self.refresh_ui()
 
     def _build_header(self):
-        """Верхняя шапка приложения с переключателем OBL | GRAPH и кнопками действий"""
-        self.header_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.header_frame.pack(fill="x", padx=20, pady=(20, 10))
+        hdr = ctk.CTkFrame(self, fg_color="transparent")
+        hdr.pack(fill="x", padx=16, pady=(14, 8))
 
-        title_box = ctk.CTkFrame(self.header_frame, fg_color="transparent")
+        title_box = ctk.CTkFrame(hdr, fg_color="transparent")
         title_box.pack(side="left")
+        ctk.CTkLabel(title_box, text="💼 Портфель Облигаций", font=ctk.CTkFont(size=22, weight="bold")).pack(anchor="w")
+        self.lbl_db = ctk.CTkLabel(title_box, text=f"БД: {self.portfolio.db_path.name}", font=ctk.CTkFont(size=11), text_color="#A0A0AB")
+        self.lbl_db.pack(anchor="w")
 
-        title_label = ctk.CTkLabel(
-            title_box,
-            text="💼 Портфель Облигаций",
-            font=ctk.CTkFont(size=24, weight="bold")
-        )
-        title_label.pack(anchor="w")
-
-        self.lbl_db_status = ctk.CTkLabel(
-            title_box,
-            text=f"БД: {self.portfolio.db_path.name}",
-            font=ctk.CTkFont(size=11),
-            text_color="#A0A0AB"
-        )
-        self.lbl_db_status.pack(anchor="w")
-
-        # Переключатель экранов (OBL | GRAPH)
         self.view_switch = ctk.CTkSegmentedButton(
-            self.header_frame,
-            values=["OBL", "GRAPH"],
-            command=self._switch_view,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            selected_color="#8E44AD",
-            selected_hover_color="#7D3C98",
+            hdr, values=["OBL", "GRAPH"], command=self._switch_view,
+            font=ctk.CTkFont(size=13, weight="bold"), selected_color="#8E44AD", selected_hover_color="#7D3C98",
         )
         self.view_switch.set("OBL")
-        self.view_switch.pack(side="left", padx=(24, 0))
+        self.view_switch.pack(side="left", padx=(20, 0))
 
-        btn_box = ctk.CTkFrame(self.header_frame, fg_color="transparent")
-        btn_box.pack(side="right")
+        btns = ctk.CTkFrame(hdr, fg_color="transparent")
+        btns.pack(side="right")
+        for text, color, hover, cmd, w in [
+            ("📂 БД", "#2980B9", "#2471A3", self.select_db, 90),
+            ("➕ Добавить", "#27AE60", "#219150", self.add_from_files, 125),
+            ("🔄 Обновить", None, None, self.refresh_ui, 100),
+        ]:
+            kw = {"fg_color": color, "hover_color": hover} if color else {}
+            ctk.CTkButton(btns, text=text, width=w, command=cmd, **kw).pack(side="left", padx=(0, 8))
 
-        self.btn_select_db = ctk.CTkButton(
-            btn_box,
-            text="📂 Выбрать БД",
-            width=120,
-            fg_color="#2980B9",
-            hover_color="#2471A3",
-            command=self.select_database_file
-        )
-        self.btn_select_db.pack(side="left", padx=(0, 10))
+    def _build_metrics(self):
+        box = ctk.CTkFrame(self.page_obligations, fg_color="#1E1E2E", corner_radius=10)
+        box.pack(fill="x", padx=16, pady=6)
+        for c in range(4):
+            box.columnconfigure(c, weight=1)
 
-        self.btn_add = ctk.CTkButton(
-            btn_box,
-            text="➕ Добавить облигации",
-            width=170,
-            fg_color="#27AE60",
-            hover_color="#219150",
-            command=self.add_bond_from_file
-        )
-        self.btn_add.pack(side="left", padx=(0, 10))
-
-        self.btn_reload = ctk.CTkButton(
-            btn_box,
-            text="🔄 Обновить",
-            width=100,
-            command=self.refresh_ui
-        )
-        self.btn_reload.pack(side="left")
+        for idx, (key, title, _, color) in enumerate(METRICS):
+            card = ctk.CTkFrame(box, fg_color="transparent")
+            card.grid(row=idx // 4, column=idx % 4, padx=12, pady=8, sticky="ew")
+            ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=11), text_color="#A0A0AB").pack(anchor="w")
+            val = ctk.CTkLabel(card, text="0", font=ctk.CTkFont(size=15, weight="bold"), text_color=color or "#FFFFFF")
+            val.pack(anchor="w")
+            self.metric_labels[key] = val
 
     def _build_graphs_page(self):
-        """Встроенная страница с графиками внутри главного окна"""
         if MonthlyPurchasesFrame is None:
-            ctk.CTkLabel(
-                self.page_graphs,
-                text="Модуль Graphic.py / Graphics.py с MonthlyPurchasesFrame не найден.",
-                font=ctk.CTkFont(size=14),
-                text_color="#E74C3C",
-            ).pack(pady=40)
+            ctk.CTkLabel(self.page_graphs, text="Модуль Graphic.py не найден.", text_color="#E74C3C").pack(pady=40)
             return
-
         self.charts_frame = MonthlyPurchasesFrame(self.page_graphs, db_path=self.portfolio.db_path)
-        self.charts_frame.pack(fill="both", expand=True, padx=20, pady=(10, 20))
+        self.charts_frame.pack(fill="both", expand=True, padx=16, pady=(6, 16))
 
     def _switch_view(self, value: str):
-        """Переключение между OBL и GRAPH внутри одного окна"""
-        if value == "GRAPH":
-            self.page_obligations.pack_forget()
-            if self.charts_frame is not None and self.charts_frame.winfo_exists():
-                self.charts_frame.set_db_path(self.portfolio.db_path)
-                self.charts_frame.refresh()
-            self.page_graphs.pack(fill="both", expand=True)
-        else:
-            self.page_graphs.pack_forget()
-            self.page_obligations.pack(fill="both", expand=True)
+        show, hide = (self.page_graphs, self.page_obligations) if value == "GRAPH" else (self.page_obligations, self.page_graphs)
+        hide.pack_forget()
+        if value == "GRAPH" and self.charts_frame and self.charts_frame.winfo_exists():
+            self.charts_frame.set_db_path(self.portfolio.db_path)
+            self.charts_frame.refresh()
+        show.pack(fill="both", expand=True)
 
-    def select_database_file(self):
-        """Выбор существующего файла базы данных SQLite через проводник"""
-        file_path = filedialog.askopenfilename(
-            title="Выберите файл базы данных SQLite",
-            filetypes=[("SQLite Database", "*.db *.sqlite *.sqlite3"), ("Все файлы", "*.*")]
-        )
-        if not file_path:
+    def select_db(self):
+        path = filedialog.askopenfilename(filetypes=[("SQLite", "*.db *.sqlite *.sqlite3"), ("Все", "*.*")])
+        if not path:
             return
-
-        self.portfolio.set_database(Path(file_path))
-        self.lbl_db_status.configure(text=f"БД: {self.portfolio.db_path}")
-        if self.charts_frame is not None and self.charts_frame.winfo_exists():
+        self.portfolio.set_database(Path(path))
+        self.lbl_db.configure(text=f"БД: {self.portfolio.db_path.name}")
+        if self.charts_frame and self.charts_frame.winfo_exists():
             self.charts_frame.set_db_path(self.portfolio.db_path)
         self.refresh_ui()
 
-    def _build_metrics_dashboard(self):
-        """Панель итоговых показателей (7 метрик в 2 ряда)"""
-        self.metrics_frame = ctk.CTkFrame(self.page_obligations, fg_color="#1E1E2E", corner_radius=12)
-        self.metrics_frame.pack(fill="x", padx=20, pady=10)
+    def add_from_files(self):
+        paths = filedialog.askopenfilenames(filetypes=[("Изображения", "*.png *.jpg *.jpeg *.bmp *.webp"), ("Все", "*.*")])
+        for p in paths:
+            data = process_image_file(Path(p))
+            if data:
+                self.portfolio.add_bond(data)
+        if paths:
+            self.refresh_ui()
 
-        for i in range(4):
-            self.metrics_frame.columnconfigure(i, weight=1)
-
-        # Ряд 1: Базовые финансовые показатели
-        self.lbl_count_val = self._create_metric_card(
-            self.metrics_frame, "Всего бумаг", "0 шт", row=0, col=0
-        )
-        self.lbl_buy_val = self._create_metric_card(
-            self.metrics_frame, "Инвестировано", "0.00 ₴", row=0, col=1
-        )
-        self.lbl_return_val = self._create_metric_card(
-            self.metrics_frame, "Возврат номинала", "0.00 ₴", row=0, col=2
-        )
-
-        # Ряд 2: Доходность, купоны и безопасное снятие (год и месяц)
-        self.lbl_coupon_val = self._create_metric_card(
-            self.metrics_frame, "Купонный доход (всего)", "0.00 ₴", row=1, col=0, text_color="#2ECC71"
-        )
-        self.lbl_annual_coupon_val = self._create_metric_card(
-            self.metrics_frame, "Купонный доход в год", "0.00 ₴", row=1, col=1, text_color="#2ECC71"
-        )
-        self.lbl_safe_withdrawal_val = self._create_metric_card(
-            self.metrics_frame, "Безопасное снятие в год (3%)", "0.00 ₴", row=1, col=2, text_color="#3498DB"
-        )
-        self.lbl_monthly_withdrawal_val = self._create_metric_card(
-            self.metrics_frame, "Безопасное снятие в месяц", "0.00 ₴", row=1, col=3, text_color="#3498DB"
-        )
-
-    def _create_metric_card(self, parent, title, default_val, row, col, text_color=None):
-        card = ctk.CTkFrame(parent, fg_color="transparent")
-        card.grid(row=row, column=col, padx=15, pady=12, sticky="ew")
-
-        t_lbl = ctk.CTkLabel(
-            card, text=title, font=ctk.CTkFont(size=11), text_color="#A0A0AB"
-        )
-        t_lbl.pack(anchor="w")
-
-        v_lbl = ctk.CTkLabel(
-            card,
-            text=default_val,
-            font=ctk.CTkFont(size=16, weight="bold"),
-            text_color=text_color if text_color else "#FFFFFF"
-        )
-        v_lbl.pack(anchor="w", pady=(2, 0))
-        return v_lbl
-
-    def _build_cards_scroll_area(self):
-        """Прокручиваемая область для карточек"""
-        self.scroll_frame = ctk.CTkScrollableFrame(
-            self.page_obligations,
-            label_text="Список облигаций (свежие сверху)",
-            label_font=ctk.CTkFont(size=14, weight="bold"),
-            fg_color="transparent"
-        )
-        self.scroll_frame.pack(fill="both", expand=True, padx=20, pady=(10, 20))
-
-    def add_bond_from_file(self):
-        """Множественный выбор файлов скриншотов пачкой и их автопарсинг"""
-        file_paths = filedialog.askopenfilenames(
-            title="Выберите скриншоты облигаций (можно выделить несколько)",
-            filetypes=[("Изображения", "*.png *.jpg *.jpeg *.bmp *.webp"), ("Все файлы", "*.*")]
-        )
-        if not file_paths:
+    def edit_bond(self, idx: int):
+        if not (0 <= idx < len(self.portfolio.t_list)):
             return
+        def on_save(updated):
+            self.portfolio.update_bond(idx, updated)
+            self.refresh_ui()
+        EditBondWindow(self, self.portfolio.t_list[idx], on_save)
 
-        for file_path in file_paths:
-            image_path = Path(file_path)
-            new_data = process_image_file(image_path)
-            if new_data:
-                self.portfolio.add_bond(new_data)
-
-        self.refresh_ui()
-
-    def edit_bond(self, original_index: int):
-        """Открытие модального окна для редактирования выбранной записи"""
-        if 0 <= original_index < len(self.portfolio.t_list):
-            bond_data = self.portfolio.t_list[original_index]
-
-            def on_save(updated_data):
-                self.portfolio.update_bond(original_index, updated_data)
-                self.refresh_ui()
-
-            EditBondWindow(self, bond_data, on_save)
-
-    def delete_bond(self, original_index: int):
-        """Удаление облигации по её оригинальному индексу"""
-        self.portfolio.delete_bond(original_index)
+    def delete_bond(self, idx: int):
+        self.portfolio.delete_bond(idx)
         self.refresh_ui()
 
     def refresh_ui(self):
-        """Обновление интерфейса"""
         self.portfolio.load_from_db()
-        self._update_metrics()
-        self._render_bond_cards()
-        if self.charts_frame is not None and self.charts_frame.winfo_exists():
+        summary = self.portfolio.counter()
+        for key, _, suffix, _ in METRICS:
+            raw = summary.get(key, 0)
+            text = f"{raw} шт" if suffix == " шт" else _fmt_money(raw)
+            self.metric_labels[key].configure(text=text)
+
+        for w in self.scroll_frame.winfo_children():
+            w.destroy()
+        bonds = self.portfolio.t_list
+        if not bonds:
+            ctk.CTkLabel(self.scroll_frame, text="Список пуст.", text_color="#71717A").pack(pady=30)
+            return
+        for idx in range(len(bonds) - 1, -1, -1):
+            self._render_card(bonds[idx], idx)
+
+        if self.charts_frame and self.charts_frame.winfo_exists():
             self.charts_frame.refresh()
 
-    def _update_metrics(self):
-        """Получение готовых расчетов из Total и вывод в плашки"""
-        summary = self.portfolio.counter()
+    def _render_card(self, bond: dict, idx: int):
+        card = ctk.CTkFrame(self.scroll_frame, fg_color="#27272A", corner_radius=8)
+        card.pack(fill="x", pady=4, padx=4)
 
-        self.lbl_count_val.configure(text=f"{summary['TOTAL PAPERS COUNT']} шт")
-        self.lbl_buy_val.configure(text=f"{summary['TOTAL BUY SUM']:,.2f} ₴")
-        self.lbl_return_val.configure(text=f"{summary['TOTAL RETURN SUM']:,.2f} ₴")
-        self.lbl_coupon_val.configure(text=f"{summary['TOTAL COUPON INCOME']:,.2f} ₴")
-        self.lbl_annual_coupon_val.configure(text=f"{summary['ANNUAL COUPON INCOME']:,.2f} ₴")
-        self.lbl_safe_withdrawal_val.configure(text=f"{summary['SAFE WITHDRAWAL YEAR']:,.2f} ₴")
-        self.lbl_monthly_withdrawal_val.configure(text=f"{summary['SAFE WITHDRAWAL MONTH']:,.2f} ₴")
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=12, pady=(8, 4))
+        ctk.CTkLabel(top, text=f"📌 {bond.get('OVDP', 'ОБЛИГАЦИЯ')}", font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
 
-    def _render_bond_cards(self):
-        """Отрисовка карточек с кнопками редактирования и удаления"""
-        for widget in self.scroll_frame.winfo_children():
-            widget.destroy()
+        right = ctk.CTkFrame(top, fg_color="transparent")
+        right.pack(side="right")
+        ctk.CTkLabel(right, text=f" {bond.get('PROCENT', '0')}% ", fg_color="#3F3F46", corner_radius=5).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(right, text="✏️", width=36, height=22, fg_color="#D35400", command=lambda i=idx: self.edit_bond(i)).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(right, text="🗑", width=36, height=22, fg_color="#E74C3C", command=lambda i=idx: self.delete_bond(i)).pack(side="left")
 
-        bonds = self.portfolio.t_list
-
-        if not bonds:
-            empty_lbl = ctk.CTkLabel(
-                self.scroll_frame,
-                text="Список пуст. Нажмите «📂 Выбрать БД» или «➕ Добавить облигации»!",
-                font=ctk.CTkFont(size=14),
-                text_color="#71717A"
-            )
-            empty_lbl.pack(pady=40)
-            return
-
-        for orig_idx in range(len(bonds) - 1, -1, -1):
-            bond = bonds[orig_idx]
-            self._execute_card_creation(bond, orig_idx)
-
-    def _execute_card_creation(self, bond, orig_idx):
-        card = ctk.CTkFrame(self.scroll_frame, fg_color="#27272A", corner_radius=10)
-        card.pack(fill="x", pady=6, padx=5)
-
-        top_row = ctk.CTkFrame(card, fg_color="transparent")
-        top_row.pack(fill="x", padx=15, pady=(10, 5))
-
-        title = bond.get('OVDP', 'ОБЛИГАЦИЯ')
-        lbl_title = ctk.CTkLabel(
-            top_row,
-            text=f"📌 {title}",
-            font=ctk.CTkFont(size=15, weight="bold")
-        )
-        lbl_title.pack(side="left")
-
-        right_box = ctk.CTkFrame(top_row, fg_color="transparent")
-        right_box.pack(side="right")
-
-        procent = bond.get('PROCENT', '0')
-        badge_proc = ctk.CTkLabel(
-            right_box,
-            text=f"  {procent}%  ",
-            fg_color="#3F3F46",
-            corner_radius=6,
-            font=ctk.CTkFont(size=12, weight="bold")
-        )
-        badge_proc.pack(side="left", padx=(0, 10))
-
-        btn_edit = ctk.CTkButton(
-            right_box,
-            text="✏️ Изменить",
-            width=80,
-            height=24,
-            fg_color="#D35400",
-            hover_color="#E67E22",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=lambda idx=orig_idx: self.edit_bond(idx)
-        )
-        btn_edit.pack(side="left", padx=(0, 5))
-
-        btn_del = ctk.CTkButton(
-            right_box,
-            text="🗑 Удалить",
-            width=80,
-            height=24,
-            fg_color="#E74C3C",
-            hover_color="#C0392B",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            command=lambda idx=orig_idx: self.delete_bond(idx)
-        )
-        btn_del.pack(side="left")
-
-        sep = ctk.CTkFrame(card, height=1, fg_color="#3F3F46")
-        sep.pack(fill="x", padx=15, pady=3)
-
-        grid_frame = ctk.CTkFrame(card, fg_color="transparent")
-        grid_frame.pack(fill="x", padx=15, pady=(5, 10))
-
-        try:
-            sum_buy_val = f"{float(bond.get('SUM OF BUY', 0.0)):,.2f} ₴"
-        except (ValueError, TypeError):
-            sum_buy_val = f"{bond.get('SUM OF BUY', 0.0)} ₴"
-
-        added_at = bond.get('ADDED AT') or '-'
-
-        fields = [
-            ("Количество:", f"{bond.get('COUNT', 0)} шт"),
-            ("Покупка:", sum_buy_val),
-            ("Купон (всего):", f"{float(bond.get('TOTAL COPON SUM', 0.0)):,.2f} ₴"),
-            ("Купон в год:", f"{float(bond.get('ANNUAL COUPON INCOME', 0.0)):,.2f} ₴"),
-            ("Возврат:", f"{float(bond.get('TOTAL RETURN SUM', 0.0)):,.2f} ₴"),
-            ("Погашение:", bond.get('FINAL DATE', '-')),
-            ("Остаток срока:", bond.get('MATURITY PERIOD', '-')),
-            ("Дата добавления:", added_at),
+        rows = [
+            ("Кол-во", f"{bond.get('COUNT', 0)} шт"),
+            ("Покупка", _fmt_money(bond.get("SUM OF BUY", 0.0))),
+            ("Купон всего", _fmt_money(bond.get("TOTAL COPON SUM", 0.0))),
+            ("Купон/год", _fmt_money(bond.get("ANNUAL COUPON INCOME", 0.0))),
+            ("Возврат", _fmt_money(bond.get("TOTAL RETURN SUM", 0.0))),
+            ("Погашение", bond.get("FINAL DATE", "-")),
+            ("Остаток", bond.get("MATURITY PERIOD", "-")),
+            ("Добавлено", bond.get("ADDED AT") or "-"),
         ]
-
-        for idx, (label, val) in enumerate(fields):
-            r = idx // 3
-            c = idx % 3
-
-            box = ctk.CTkFrame(grid_frame, fg_color="transparent")
-            box.grid(row=r, column=c, sticky="ew", pady=4, padx=5)
-            grid_frame.columnconfigure(c, weight=1)
-
-            ctk.CTkLabel(
-                box, text=label, font=ctk.CTkFont(size=11), text_color="#A0A0AB"
-            ).pack(anchor="w")
-
-            ctk.CTkLabel(
-                box, text=val, font=ctk.CTkFont(size=13, weight="bold")
-            ).pack(anchor="w")
+        grid = ctk.CTkFrame(card, fg_color="transparent")
+        grid.pack(fill="x", padx=12, pady=(2, 8))
+        for c in range(4):
+            grid.columnconfigure(c, weight=1)
+        for i, (lbl, val) in enumerate(rows):
+            cell = ctk.CTkFrame(grid, fg_color="transparent")
+            cell.grid(row=i // 4, column=i % 4, sticky="w", padx=4, pady=2)
+            ctk.CTkLabel(cell, text=lbl, font=ctk.CTkFont(size=10), text_color="#A0A0AB").pack(anchor="w")
+            ctk.CTkLabel(cell, text=val, font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w")
 
 
 if __name__ == "__main__":
-    app = BondPortfolioApp()
-    app.mainloop()
+    BondPortfolioApp().mainloop()

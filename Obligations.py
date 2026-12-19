@@ -176,6 +176,7 @@ class Finance_Analyzer:
         except Exception as e:
             print(f"[Ошибка в Finance_Analyzer.all_cupons]: {e}")
         return self.data
+    
     def body_return(self):
         try:
             ukr_nominal = 1000
@@ -221,6 +222,21 @@ class Finance_Analyzer:
             print(f"[Ошибка в Finance_Analyzer.matuarity_per_year]: {e}")
         return self.data
 
+    def added_date(self, date_str=None):
+        try:
+            existing = self.data.get("ADDED AT")
+            if existing:
+                return self.data
+
+            if date_str:
+                self.data["ADDED AT"] = str(date_str).strip()
+            else:
+                self.data["ADDED AT"] = datetime.now().strftime("%Y-%m-%d")
+        except Exception as e:
+            print(f"[Ошибка в Finance_Analyzer.added_date]: {e}")
+        return self.data    
+        
+
 def parse_single_bond():
     true_way = take_data()
     results = to_json(true_way)
@@ -242,6 +258,7 @@ def parse_single_bond():
     analyzer.body_return()
     analyzer.calculate_time_to_maturity()
     analyzer.matuarity_per_year()
+    analyzer.added_date()
     return analyzer.data
 
 def main():
