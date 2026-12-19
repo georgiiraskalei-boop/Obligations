@@ -48,8 +48,6 @@ class Total:
         self.db_path = Path(new_path)
         self._init_db()
         self.load_from_db()
-
-    from datetime import datetime
 # ...
     def _init_db(self):
         """Создает таблицу для облигаций и при необходимости добавляет added_at."""
