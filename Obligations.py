@@ -9,16 +9,6 @@ from collections import Counter
 # Objects
 reader=easyocr.Reader(['uk','ru','en'])
 
-def take_data():
-        while True:   
-            way=input('Print way:') 
-            way=way.strip('\,",""')
-            way=Path(way)
-            if way.is_file():
-                return(way)
-            else:
-                 print('Wrong way')
-
 def to_json(true_way):
     try:
         img = cv2.imdecode(np.fromfile(str(true_way), dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -238,8 +228,6 @@ class Finance_Analyzer:
         
 
 def parse_single_bond():
-    true_way = take_data()
-    results = to_json(true_way)
     if not results:
         return {} 
         
